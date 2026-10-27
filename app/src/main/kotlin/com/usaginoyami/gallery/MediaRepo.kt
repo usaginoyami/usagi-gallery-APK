@@ -28,6 +28,7 @@ object MediaRepo {
         MediaStore.MediaColumns.SIZE,
         MediaStore.MediaColumns.WIDTH,
         MediaStore.MediaColumns.HEIGHT,
+        MediaStore.MediaColumns.RELATIVE_PATH,
     )
 
     /** [trashed] = false: a galeria; true: só o que está na lixeira do sistema. */
@@ -60,6 +61,7 @@ object MediaRepo {
                 val iSize = c.getColumnIndexOrThrow(PROJECTION[8])
                 val iW = c.getColumnIndexOrThrow(PROJECTION[9])
                 val iH = c.getColumnIndexOrThrow(PROJECTION[10])
+                val iPath = c.getColumnIndexOrThrow(PROJECTION[11])
                 while (c.moveToNext()) {
                     val id = c.getLong(iId)
                     val video = c.getInt(iType) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
@@ -77,6 +79,7 @@ object MediaRepo {
                         size = c.getLong(iSize),
                         width = c.getInt(iW),
                         height = c.getInt(iH),
+                        relativePath = c.getString(iPath).orEmpty(),
                     )
                 }
             }

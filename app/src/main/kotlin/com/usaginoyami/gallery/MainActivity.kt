@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -35,6 +36,7 @@ class MainActivity : ComponentActivity(), GalleryActions {
     private val vm: GalleryViewModel by viewModels()
     private var granted by mutableStateOf(false)
     private var pendingDone: (() -> Unit)? = null
+    private var pendingCancel: (() -> Unit)? = null
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -44,11 +46,16 @@ class MainActivity : ComponentActivity(), GalleryActions {
     // Lixeira/apagar do sistema: o Android mostra a confirmação e devolve OK ou cancelado.
     private val confirmLauncher =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            val done = pendingDone
+            val cancel = pendingCancel
+            pendingDone = null
+            pendingCancel = null
             if (result.resultCode == RESULT_OK) {
                 vm.refresh()
-                pendingDone?.invoke()
+                done?.invoke()
+            } else {
+                cancel?.invoke()
             }
-            pendingDone = null
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,7 +65,11 @@ class MainActivity : ComponentActivity(), GalleryActions {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         val imageLoader = ImageLoader.Builder(this)
-            .components { add(VideoFrameDecoder.Factory()) }
+            .components {
+                add(VideoFrameDecoder.Factory())
+                add(VaultKeyer())
+                add(VaultFetcher.Factory(Vault.get(this@MainActivity)))
+            }
             .build()
         updateGranted()
 
@@ -84,6 +95,12 @@ class MainActivity : ComponentActivity(), GalleryActions {
         super.onResume()
         updateGranted()
         if (granted) vm.refresh()
+    }
+
+    // A pasta privada se fecha sozinha quando o app sai da tela.
+    override fun onStop() {
+        super.onStop()
+        vm.lock()
     }
 
     private fun mediaPermissions(): Array<String> =
@@ -140,12 +157,72 @@ class MainActivity : ComponentActivity(), GalleryActions {
 
     override fun deleteForever(items: List<Media>, done: () -> Unit) = confirm(done) { MediaRepo.deleteRequest(this, items) }
 
-    private fun confirm(done: () -> Unit, request: () -> IntentSender) {
+    override fun toast(text: String) {
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+    }
+
+    override fun setSecure(on: Boolean) {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    override fun moveOrCopy(items: List<Media>, albumName: String, albumBucketId: Long?, copy: Boolean, done: () -> Unit) {
+        val all = vm.items
+        fun pathFor(m: Media) =
+            FolderLogic.destination(m.isVideo, albumName, albumBucketId?.let { FolderLogic.pathOfAlbum(all, it, m.isVideo) })
+        val todo = items.filter { it.relativePath != pathFor(it) }
+        if (todo.isEmpty()) {
+            toast("Esses itens já estão nesse álbum.")
+            return
+        }
+        if (copy) {
+            vm.copyItems(todo, { pathFor(it) }) { r ->
+                toast(if (r.failed == 0) "${r.ok} copiado(s) para \"$albumName\"." else "${r.ok} copiado(s), ${r.failed} falharam.")
+                done()
+            }
+        } else {
+            val moves = todo.map { it to pathFor(it) }
+            confirm(done = {
+                vm.applyMove(moves) { r ->
+                    toast(if (r.failed == 0) "${r.ok} movido(s) para \"$albumName\"." else "${r.ok} movido(s), ${r.failed} falharam.")
+                    done()
+                }
+            }) { MediaWriter.writeRequest(this, todo) }
+        }
+    }
+
+    override fun cleanMetadata(items: List<Media>, done: () -> Unit) {
+        vm.cleanItems(items) { r ->
+            val extra = buildString {
+                if (r.skipped > 0) append(" ${r.skipped} ignorada(s) (só JPEG e PNG).")
+                if (r.failed > 0) append(" ${r.failed} falharam.")
+            }
+            toast(if (r.ok > 0) "${r.ok} cópia(s) limpa(s) em Pictures/Limpas.$extra" else "Nenhuma cópia criada.$extra")
+            done()
+        }
+    }
+
+    override fun hide(items: List<Media>, done: () -> Unit) {
+        vm.hide(items) { copied ->
+            if (copied.isEmpty()) {
+                toast("Não consegui copiar para a pasta privada.")
+                return@hide
+            }
+            if (copied.size < items.size) toast("${items.size - copied.size} item(ns) não copiaram e continuam na galeria.")
+            confirm(
+                done = { toast("Movido para a pasta privada."); done() },
+                onCancel = { toast("Os originais continuam na galeria; as cópias já estão na pasta privada.") },
+            ) { MediaRepo.deleteRequest(this, copied) }
+        }
+    }
+
+    private fun confirm(done: () -> Unit, onCancel: (() -> Unit)? = null, request: () -> IntentSender) {
         try {
             pendingDone = done
+            pendingCancel = onCancel
             confirmLauncher.launch(IntentSenderRequest.Builder(request()).build())
         } catch (e: Exception) {
             pendingDone = null
+            pendingCancel = null
             Toast.makeText(this, "Não foi possível pedir ao Android (${e.javaClass.simpleName})", Toast.LENGTH_LONG).show()
         }
     }

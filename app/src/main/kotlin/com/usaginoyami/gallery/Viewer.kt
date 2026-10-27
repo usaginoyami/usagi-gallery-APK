@@ -1,6 +1,8 @@
 package com.usaginoyami.gallery
 
 import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -65,6 +68,12 @@ import com.usaginoyami.theme.LocalUsagiPalette
 import com.usaginoyami.theme.UsagiColors
 import java.time.ZoneId
 
+/** O que o visualizador faz na pasta privada. */
+interface PrivateViewerActions {
+    fun restore(media: Media)
+    fun delete(media: Media)
+}
+
 /** Tela cheia: passa com o dedo, zoom (pinça ou toque duplo), vídeo, favoritar, compartilhar, info e lixeira. */
 @Composable
 fun ViewerScreen(
@@ -74,6 +83,8 @@ fun ViewerScreen(
     imageLoader: ImageLoader,
     actions: GalleryActions,
     onClose: () -> Unit,
+    /** Se não for nulo, é a pasta privada: sem favoritar/compartilhar, com devolver à galeria e apagar. */
+    privateMode: PrivateViewerActions? = null,
 ) {
     val list = remember(request, byId) { request.ids.mapNotNull { byId[it] } }
     if (list.isEmpty()) {
@@ -143,10 +154,16 @@ fun ViewerScreen(
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                BarButton(if (isFav) "♥" else "♡", { favs.toggle(current.id) }, tint = palette.glow)
-                BarButton("↗", { actions.share(listOf(current)) })
-                BarButton("ⓘ", { info = !info })
-                BarButton("🗑", { actions.trash(listOf(current)) {} }, tint = palette.glow)
+                if (privateMode != null) {
+                    BarButton("↩", { privateMode.restore(current) })
+                    BarButton("ⓘ", { info = !info })
+                    BarButton("🗑", { privateMode.delete(current) }, tint = palette.glow)
+                } else {
+                    BarButton(if (isFav) "♥" else "♡", { favs.toggle(current.id) }, tint = palette.glow)
+                    BarButton("↗", { actions.share(listOf(current)) })
+                    BarButton("ⓘ", { info = !info })
+                    BarButton("🗑", { actions.trash(listOf(current)) {} }, tint = palette.glow)
+                }
             }
         }
 
@@ -201,7 +218,14 @@ private fun ViewerPage(
     LaunchedEffect(playing, isCurrent) { if (isCurrent) onPlaying(playing) }
 
     if (media.isVideo && playing) {
-        VideoPlayer(media.uri)
+        // Vídeo do cofre: descriptografa para a cache antes de tocar.
+        val ctx = LocalContext.current
+        val playUri by produceState<String?>(if (Vault.isVaultUri(media.uri)) null else media.uri, media.uri) {
+            if (value == null) {
+                value = withContext(Dispatchers.IO) { runCatching { Vault.get(ctx).plainUri(Vault.nameOf(media.uri)) }.getOrNull() }
+            }
+        }
+        playUri?.let { VideoPlayer(it) }
     } else {
         Box(Modifier.fillMaxSize()) {
             ZoomableImage(media, isCurrent, imageLoader, onZoomed, onToggleChrome)
@@ -294,7 +318,7 @@ private fun ZoomableImage(
     LaunchedEffect(zoomedNow, isCurrent) { if (isCurrent) onZoomed(zoomedNow) }
 
     val request = remember(media.uri) {
-        ImageRequest.Builder(context).data(Uri.parse(media.uri)).size(2560, 2560).build()
+        ImageRequest.Builder(context).data(media.coilData(thumb = media.isVideo)).size(2560, 2560).build()
     }
     Box(
         Modifier

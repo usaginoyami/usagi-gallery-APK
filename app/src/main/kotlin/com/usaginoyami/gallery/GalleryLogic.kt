@@ -18,6 +18,8 @@ data class Media(
     val size: Long = 0,
     val width: Int = 0,
     val height: Int = 0,
+    /** Pasta dentro do armazenamento, ex.: "Pictures/Screenshots/" (vazio se o Android não informou). */
+    val relativePath: String = "",
 )
 
 data class Album(val bucketId: Long, val name: String, val count: Int, val videos: Int, val cover: Media)
