@@ -98,6 +98,7 @@ fun GalleryApp(
     var albumId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showTrash by rememberSaveable { mutableStateOf(false) }
     var showPrivate by rememberSaveable { mutableStateOf(false) }
+    var showCleanup by rememberSaveable { mutableStateOf(false) }
     var showMove by remember { mutableStateOf(false) }
     var confirmHide by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
@@ -129,8 +130,8 @@ fun GalleryApp(
     val liveSelected = remember(selected, byId) { selected.filter { it in byId }.toSet() }
 
     BackHandler(enabled = viewer != null) { viewer = null }
-    BackHandler(enabled = viewer == null && !showTrash && !showPrivate && liveSelected.isNotEmpty()) { selected = emptySet() }
-    BackHandler(enabled = viewer == null && !showTrash && !showPrivate && liveSelected.isEmpty() && albumId != null) { albumId = null }
+    BackHandler(enabled = viewer == null && !showTrash && !showPrivate && !showCleanup && liveSelected.isNotEmpty()) { selected = emptySet() }
+    BackHandler(enabled = viewer == null && !showTrash && !showPrivate && !showCleanup && liveSelected.isEmpty() && albumId != null) { albumId = null }
 
     Box(Modifier.fillMaxSize().background(UsagiColors.Background)) {
         if (showPrivate) {
@@ -139,6 +140,8 @@ fun GalleryApp(
             } else {
                 PinScreen(vm = vm, onBack = { showPrivate = false })
             }
+        } else if (showCleanup) {
+            CleanupScreen(vm = vm, imageLoader = imageLoader, actions = actions, onBack = { showCleanup = false })
         } else if (showTrash) {
             TrashScreen(vm = vm, imageLoader = imageLoader, actions = actions, onBack = { showTrash = false })
         } else {
@@ -168,7 +171,7 @@ fun GalleryApp(
                         title = albums.firstOrNull { it.bucketId == albumId }?.name ?: "Álbum",
                         onBack = { albumId = null },
                     )
-                    else -> TopBar(trashCount = vm.trashed.size, onTrash = { showTrash = true }, onPalette = onCyclePalette, onPrivate = { showPrivate = true })
+                    else -> TopBar(trashCount = vm.trashed.size, onTrash = { showTrash = true }, onPalette = onCyclePalette, onPrivate = { showPrivate = true }, onCleanup = { showCleanup = true })
                 }
                 if (albumId == null && liveSelected.isEmpty()) {
                     Row(
@@ -250,7 +253,7 @@ fun GalleryApp(
 }
 
 @Composable
-private fun TopBar(trashCount: Int, onTrash: () -> Unit, onPalette: () -> Unit, onPrivate: () -> Unit) {
+private fun TopBar(trashCount: Int, onTrash: () -> Unit, onPalette: () -> Unit, onPrivate: () -> Unit, onCleanup: () -> Unit) {
     val palette = LocalUsagiPalette.current
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Image(
@@ -266,6 +269,7 @@ private fun TopBar(trashCount: Int, onTrash: () -> Unit, onPalette: () -> Unit, 
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f).padding(start = 10.dp),
         )
+        BarButton("🧹", onCleanup)
         BarButton("🔒", onPrivate)
         BarButton("🎨", onPalette)
         BarButton(if (trashCount > 0) "🗑 $trashCount" else "🗑", onTrash, tint = palette.glow)

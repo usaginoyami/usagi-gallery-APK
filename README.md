@@ -8,6 +8,9 @@ Galeria de fotos e vídeos da suíte UsagiNoYami. Kotlin + Jetpack Compose, tema
 - **Remover metadados em massa**: ⋮ → *Remover metadados (cópia limpa)*. Gera cópias em `Pictures/Limpas` sem GPS, câmera, data EXIF, miniatura embutida, comentários e XMP; a imagem não é recomprimida (sem perda) e a rotação é preservada. Originais intactos. Só JPEG e PNG; WebP, HEIC e vídeos são ignorados e avisados.
 - **Fotos por pasta**: na aba Fotos, o botão 📅 DIAS / 📁 PASTAS alterna o agrupamento (a escolha fica salva).
 
+## Novidades da 0.4
+- **Limpeza** (🧹 no topo): acha **fotos e vídeos duplicados** (mesmo conteúdo, comparado por hash SHA-256 só entre arquivos com mesmo tamanho/dimensões/duração) e lista os **maiores arquivos** (filtro todos/vídeos/fotos). Nas duplicadas o mais antigo de cada grupo fica como MANTER e o resto já vem marcado; sempre sobra pelo menos uma cópia. Tudo vai para a lixeira do Android (dá para restaurar por 30 dias).
+
 ## Novidades da 0.3
 - **Pasta privada criptografada**: arquivos, miniaturas e índice ficam em AES-256-GCM, com a chave no Android Keystore (não sai do aparelho). Vídeos são descriptografados numa cópia temporária só para tocar, apagada ao bloquear. Quem já tinha itens da 0.2 tem tudo migrado sozinho ao abrir a pasta (confere antes de apagar o original sem criptografia).
 - Arquivos criptografados não podem ser renomeados (o nome entra na autenticação). Não mexa na pasta interna do app.
@@ -41,6 +44,7 @@ Galeria de fotos e vídeos da suíte UsagiNoYami. Kotlin + Jetpack Compose, tema
 - `GalleryScreens.kt` — telas principais, grade, álbuns, permissão
 - `Viewer.kt` — tela cheia, zoom e player
 - `TrashScreen.kt` — lixeira
+- `CleanupLogic.kt` / `CleanupScreen.kt` / `ContentHash.kt` — duplicadas e maiores arquivos (lógica pura testada)
 - `MainActivity.kt` — permissão, compartilhar, confirmações do Android
 - `core-theme/` — tema compartilhado (cópia)
 
