@@ -31,6 +31,13 @@ object MediaRepo {
         MediaStore.MediaColumns.RELATIVE_PATH,
     )
 
+    /** Número que o Android incrementa a cada mudança no MediaStore (Android 11+). -1 se não deu para ler. */
+    fun generation(context: Context): Long = try {
+        MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL)
+    } catch (e: Exception) {
+        -1L
+    }
+
     /** [trashed] = false: a galeria; true: só o que está na lixeira do sistema. */
     fun load(context: Context, trashed: Boolean): List<Media> {
         val args = Bundle().apply {

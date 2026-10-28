@@ -8,6 +8,10 @@ Galeria de fotos e vídeos da suíte UsagiNoYami. Kotlin + Jetpack Compose, tema
 - **Remover metadados em massa**: ⋮ → *Remover metadados (cópia limpa)*. Gera cópias em `Pictures/Limpas` sem GPS, câmera, data EXIF, miniatura embutida, comentários e XMP; a imagem não é recomprimida (sem perda) e a rotação é preservada. Originais intactos. Só JPEG e PNG; WebP, HEIC e vídeos são ignorados e avisados.
 - **Fotos por pasta**: na aba Fotos, o botão 📅 DIAS / 📁 PASTAS alterna o agrupamento (a escolha fica salva).
 
+## Novidades da 0.4.1
+- **Menos leituras da galeria**: ao voltar pro app, só relê o MediaStore se o Android avisar que algo mudou (número de geração); mudanças feitas fora do app (foto nova, arquivo apagado) chegam sozinhas, agrupadas.
+- **Release otimizado (R8)**: APK menor, com regras para a criptografia (`proguard-rules.pro`). Se o release fechar ao abrir a pasta privada, o problema é regra faltando: me avise.
+
 ## Novidades da 0.4
 - **Limpeza** (🧹 no topo): acha **fotos e vídeos duplicados** (mesmo conteúdo, comparado por hash SHA-256 só entre arquivos com mesmo tamanho/dimensões/duração) e lista os **maiores arquivos** (filtro todos/vídeos/fotos). Nas duplicadas o mais antigo de cada grupo fica como MANTER e o resto já vem marcado; sempre sobra pelo menos uma cópia. Tudo vai para a lixeira do Android (dá para restaurar por 30 dias).
 
