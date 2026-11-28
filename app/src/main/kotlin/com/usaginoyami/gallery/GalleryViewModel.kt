@@ -35,17 +35,58 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean("byFolder", value).apply()
     }
 
-    /** Lê o MediaStore de novo (ao abrir o app, ao voltar pra ele e depois de lixeira/apagar). */
+    private var lastGeneration = -1L
+    private var refreshing = false
+
+    /** Lê o MediaStore de novo (depois de lixeira/apagar/mover: sempre lê). */
     fun refresh() {
         viewModelScope.launch {
             val context = getApplication<Application>()
+            val gen = MediaRepo.generation(context)
             val (all, bin) = withContext(Dispatchers.IO) {
                 MediaRepo.load(context, trashed = false) to MediaRepo.load(context, trashed = true)
             }
             items = all
             trashed = bin
             loaded = true
+            lastGeneration = gen
         }
+    }
+
+    /** Ao voltar pro app ou quando o MediaStore avisa: só relê se algo realmente mudou (a galeria grande não é relida à toa). */
+    fun refreshIfChanged() {
+        if (refreshing) return
+        val gen = MediaRepo.generation(getApplication<Application>())
+        if (loaded && gen != -1L && gen == lastGeneration) return
+        refreshing = true
+        refresh()
+        // libera o "em andamento" depois de um instante; refresh() em si é idempotente
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(500)
+            refreshing = false
+        }
+    }
+
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val reload = Runnable { refreshIfChanged() }
+    private val observer = object : android.database.ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) {
+            // várias notificações seguidas (ex.: rajada de fotos) viram uma só leitura
+            handler.removeCallbacks(reload)
+            handler.postDelayed(reload, 1200)
+        }
+    }
+
+    init {
+        val cr = app.contentResolver
+        cr.registerContentObserver(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
+        cr.registerContentObserver(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
+    }
+
+    override fun onCleared() {
+        handler.removeCallbacks(reload)
+        getApplication<Application>().contentResolver.unregisterContentObserver(observer)
+        super.onCleared()
     }
 
     // ---------- limpeza: duplicadas ----------

@@ -94,7 +94,7 @@ class MainActivity : ComponentActivity(), GalleryActions {
     override fun onResume() {
         super.onResume()
         updateGranted()
-        if (granted) vm.refresh()
+        if (granted) vm.refreshIfChanged()
     }
 
     // A pasta privada se fecha sozinha quando o app sai da tela.
