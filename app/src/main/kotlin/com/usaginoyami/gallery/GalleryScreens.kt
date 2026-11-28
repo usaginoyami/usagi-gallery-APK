@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,14 +25,18 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +69,15 @@ interface GalleryActions {
     fun trash(items: List<Media>, done: () -> Unit)
     fun restore(items: List<Media>, done: () -> Unit)
     fun deleteForever(items: List<Media>, done: () -> Unit)
+    fun toast(text: String)
+    /** Mover (pede confirmação ao Android) ou copiar para o álbum [albumName] ([albumBucketId] = null: álbum novo). */
+    fun moveOrCopy(items: List<Media>, albumName: String, albumBucketId: Long?, copy: Boolean, done: () -> Unit)
+    /** Cria cópias sem metadados em Pictures/Limpas. */
+    fun cleanMetadata(items: List<Media>, done: () -> Unit)
+    /** Copia para a pasta privada e apaga os originais (o Android pede confirmação). */
+    fun hide(items: List<Media>, done: () -> Unit)
+    /** Bloqueia captura de tela e miniatura nos recentes enquanto a pasta privada está aberta. */
+    fun setSecure(on: Boolean)
 }
 
 /** Lista de ids que o visualizador percorre, e por qual começar. */
@@ -83,6 +97,9 @@ fun GalleryApp(
     var tab by rememberSaveable { mutableIntStateOf(TAB_PHOTOS) }
     var albumId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showTrash by rememberSaveable { mutableStateOf(false) }
+    var showPrivate by rememberSaveable { mutableStateOf(false) }
+    var showMove by remember { mutableStateOf(false) }
+    var confirmHide by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
     var selected by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
@@ -98,16 +115,31 @@ fun GalleryApp(
             else -> items
         }
     }
-    val rows = remember(shown) { GalleryLogic.sections(shown, System.currentTimeMillis(), ZoneId.systemDefault()) }
+    val folderMode = vm.byFolder && tab == TAB_PHOTOS && albumId == null
+    val rows = remember(shown, folderMode) {
+        if (folderMode) FolderLogic.sectionsByFolder(shown) else GalleryLogic.sections(shown, System.currentTimeMillis(), ZoneId.systemDefault())
+    }
+
+    // Pasta privada aberta: tela protegida; ao sair, trava.
+    DisposableEffect(showPrivate) {
+        actions.setSecure(showPrivate)
+        onDispose { actions.setSecure(false) }
+    }
     // Itens que sumiram (lixeira) saem da seleção.
     val liveSelected = remember(selected, byId) { selected.filter { it in byId }.toSet() }
 
     BackHandler(enabled = viewer != null) { viewer = null }
-    BackHandler(enabled = viewer == null && !showTrash && liveSelected.isNotEmpty()) { selected = emptySet() }
-    BackHandler(enabled = viewer == null && !showTrash && liveSelected.isEmpty() && albumId != null) { albumId = null }
+    BackHandler(enabled = viewer == null && !showTrash && !showPrivate && liveSelected.isNotEmpty()) { selected = emptySet() }
+    BackHandler(enabled = viewer == null && !showTrash && !showPrivate && liveSelected.isEmpty() && albumId != null) { albumId = null }
 
     Box(Modifier.fillMaxSize().background(UsagiColors.Background)) {
-        if (showTrash) {
+        if (showPrivate) {
+            if (vm.unlocked) {
+                PrivateScreen(vm = vm, imageLoader = imageLoader, actions = actions, onBack = { vm.lock(); showPrivate = false })
+            } else {
+                PinScreen(vm = vm, onBack = { showPrivate = false })
+            }
+        } else if (showTrash) {
             TrashScreen(vm = vm, imageLoader = imageLoader, actions = actions, onBack = { showTrash = false })
         } else {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -123,18 +155,30 @@ fun GalleryApp(
                         },
                         onShare = { actions.share(liveSelected.mapNotNull { byId[it] }) },
                         onTrash = { actions.trash(liveSelected.mapNotNull { byId[it] }) { selected = emptySet() } },
+                        onMove = { showMove = true },
+                        onHide = {
+                            if (vm.hasPin()) confirmHide = true else actions.toast("Primeiro crie o PIN: toque no 🔒 no topo da galeria.")
+                        },
+                        onClean = {
+                            val picked = liveSelected.mapNotNull { byId[it] }
+                            actions.cleanMetadata(picked) { selected = emptySet() }
+                        },
                     )
                     albumId != null -> BackBar(
                         title = albums.firstOrNull { it.bucketId == albumId }?.name ?: "Álbum",
                         onBack = { albumId = null },
                     )
-                    else -> TopBar(trashCount = vm.trashed.size, onTrash = { showTrash = true }, onPalette = onCyclePalette)
+                    else -> TopBar(trashCount = vm.trashed.size, onTrash = { showTrash = true }, onPalette = onCyclePalette, onPrivate = { showPrivate = true })
                 }
                 if (albumId == null && liveSelected.isEmpty()) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         listOf("FOTOS", "ÁLBUNS", "FAVORITOS").forEachIndexed { i, name ->
                             UsagiChip(if (i == tab) "● $name" else name, { tab = i })
                         }
+                        if (tab == TAB_PHOTOS) UsagiChip(if (vm.byFolder) "📁 PASTAS" else "📅 DIAS", { vm.chooseByFolder(!vm.byFolder) })
                     }
                 }
 
@@ -168,7 +212,7 @@ fun GalleryApp(
         }
 
         viewer?.let { request ->
-            ViewerScreen(
+            if (!showPrivate) ViewerScreen(
                 request = request,
                 byId = byId,
                 favs = vm.favs,
@@ -178,10 +222,35 @@ fun GalleryApp(
             )
         }
     }
+
+    if (showMove) {
+        MoveDialog(
+            count = liveSelected.size,
+            albums = albums,
+            onPick = { name, bucketId, copy ->
+                showMove = false
+                actions.moveOrCopy(liveSelected.mapNotNull { byId[it] }, name, bucketId, copy) { selected = emptySet() }
+            },
+            onDismiss = { showMove = false },
+        )
+    }
+    if (confirmHide) {
+        ConfirmDialog(
+            title = "Mover para a pasta privada?",
+            text = "${liveSelected.size} item(ns) serão copiados para dentro do app e os originais apagados da galeria (o Android vai pedir confirmação). " +
+                "Desinstalar o app apaga a pasta privada.",
+            confirm = "MOVER",
+            onConfirm = {
+                confirmHide = false
+                actions.hide(liveSelected.mapNotNull { byId[it] }) { selected = emptySet() }
+            },
+            onDismiss = { confirmHide = false },
+        )
+    }
 }
 
 @Composable
-private fun TopBar(trashCount: Int, onTrash: () -> Unit, onPalette: () -> Unit) {
+private fun TopBar(trashCount: Int, onTrash: () -> Unit, onPalette: () -> Unit, onPrivate: () -> Unit) {
     val palette = LocalUsagiPalette.current
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Image(
@@ -197,6 +266,7 @@ private fun TopBar(trashCount: Int, onTrash: () -> Unit, onPalette: () -> Unit) 
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f).padding(start = 10.dp),
         )
+        BarButton("🔒", onPrivate)
         BarButton("🎨", onPalette)
         BarButton(if (trashCount > 0) "🗑 $trashCount" else "🗑", onTrash, tint = palette.glow)
     }
@@ -220,8 +290,12 @@ private fun SelectionBar(
     onFav: () -> Unit,
     onShare: () -> Unit,
     onTrash: () -> Unit,
+    onMove: () -> Unit,
+    onHide: () -> Unit,
+    onClean: () -> Unit,
 ) {
     val palette = LocalUsagiPalette.current
+    var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         BarButton("✕", onClose)
         Text(
@@ -235,6 +309,14 @@ private fun SelectionBar(
         BarButton(if (allFav) "💔" else "♥", onFav, tint = palette.glow)
         BarButton("↗", onShare)
         BarButton("🗑", onTrash, tint = palette.glow)
+        Box {
+            BarButton("⋮", { menu = true })
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = UsagiColors.Surface) {
+                DropdownMenuItem(text = { Text("Mover/Copiar para álbum…", color = UsagiColors.Silver) }, onClick = { menu = false; onMove() })
+                DropdownMenuItem(text = { Text("Mover para pasta privada", color = UsagiColors.Silver) }, onClick = { menu = false; onHide() })
+                DropdownMenuItem(text = { Text("Remover metadados (cópia limpa)", color = UsagiColors.Silver) }, onClick = { menu = false; onClean() })
+            }
+        }
     }
 }
 
@@ -398,7 +480,7 @@ private fun Cell(
 fun Thumb(media: Media, imageLoader: ImageLoader, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val request = remember(media.uri) {
-        ImageRequest.Builder(context).data(Uri.parse(media.uri)).size(300).build()
+        ImageRequest.Builder(context).data(media.coilData(thumb = true)).size(300).build()
     }
     AsyncImage(
         model = request,

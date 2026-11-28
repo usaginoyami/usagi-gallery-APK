@@ -13,6 +13,8 @@ import kotlinx.coroutines.withContext
 class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     val favs = FavStore(app)
+    val priv = PrivateStore(app)
+    private val prefs = app.getSharedPreferences("usagi_gallery", android.content.Context.MODE_PRIVATE)
 
     var items by mutableStateOf<List<Media>>(emptyList())
         private set
@@ -22,6 +24,15 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     var loaded by mutableStateOf(false)
         private set
+
+    /** Aba Fotos agrupada por pasta (true) ou por dia (false). */
+    var byFolder by mutableStateOf(prefs.getBoolean("byFolder", false))
+        private set
+
+    fun chooseByFolder(value: Boolean) {
+        byFolder = value
+        prefs.edit().putBoolean("byFolder", value).apply()
+    }
 
     /** Lê o MediaStore de novo (ao abrir o app, ao voltar pra ele e depois de lixeira/apagar). */
     fun refresh() {
@@ -34,5 +45,77 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             trashed = bin
             loaded = true
         }
+    }
+
+    // ---------- mover, copiar, limpar metadados ----------
+
+    private fun <T> work(block: () -> T, done: (T) -> Unit) {
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { block() }
+            done(r)
+        }
+    }
+
+    fun copyItems(list: List<Media>, pathFor: (Media) -> String, done: (BatchResult) -> Unit) {
+        val ctx = getApplication<Application>()
+        work({ MediaWriter.copyAll(ctx, list, pathFor) }) { refresh(); done(it) }
+    }
+
+    fun applyMove(moves: List<Pair<Media, String>>, done: (BatchResult) -> Unit) {
+        val ctx = getApplication<Application>()
+        work({ MediaWriter.applyMove(ctx, moves) }) { refresh(); done(it) }
+    }
+
+    fun cleanItems(list: List<Media>, done: (BatchResult) -> Unit) {
+        val ctx = getApplication<Application>()
+        work({ MediaWriter.cleanAll(ctx, list) }) { refresh(); done(it) }
+    }
+
+    // ---------- pasta privada ----------
+
+    var unlocked by mutableStateOf(false)
+        private set
+
+    var privateItems by mutableStateOf<List<Media>>(emptyList())
+        private set
+
+    fun hasPin(): Boolean = priv.hasPin()
+
+    fun gate(): GateState = priv.gate()
+
+    fun setPinAndUnlock(pin: String) {
+        priv.setPin(pin)
+        unlocked = true
+        loadPrivate()
+    }
+
+    /** Confere o PIN. Devolve (acertou, estado do bloqueio). */
+    fun tryUnlock(pin: String): Pair<Boolean, GateState> {
+        val r = priv.attempt(pin, System.currentTimeMillis())
+        if (r.first) { unlocked = true; loadPrivate() }
+        return r
+    }
+
+    fun lock() {
+        unlocked = false
+        privateItems = emptyList()
+        priv.clearCache()
+    }
+
+    fun loadPrivate() {
+        work({ priv.migrateLegacy(); priv.toMedia(priv.load()) }) { privateItems = it }
+    }
+
+    /** Copia para a pasta privada. [done] recebe os itens copiados com sucesso (os originais ainda existem). */
+    fun hide(list: List<Media>, done: (copied: List<Media>) -> Unit) {
+        work({ priv.addAll(list) }) { loadPrivate(); done(it) }
+    }
+
+    fun restoreFromPrivate(ids: Set<Long>, done: (BatchResult) -> Unit) {
+        work({ priv.restore(ids) }) { loadPrivate(); refresh(); done(it) }
+    }
+
+    fun deleteFromPrivate(ids: Set<Long>, done: (Int) -> Unit) {
+        work({ priv.delete(ids) }) { loadPrivate(); done(it) }
     }
 }
