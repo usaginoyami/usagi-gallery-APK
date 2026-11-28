@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -45,6 +46,52 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             trashed = bin
             loaded = true
         }
+    }
+
+    // ---------- limpeza: duplicadas ----------
+
+    var dupGroups by mutableStateOf<List<DupGroup>>(emptyList())
+        private set
+    var scanned by mutableStateOf(false)
+        private set
+    var scanning by mutableStateOf(false)
+        private set
+    var scanDone by mutableStateOf(0)
+        private set
+    var scanTotal by mutableStateOf(0)
+        private set
+    private var scanJob: kotlinx.coroutines.Job? = null
+
+    /** Compara por hash só os arquivos que já batem em tamanho/dimensões/duração. */
+    fun scanDuplicates() {
+        if (scanning) return
+        val ctx = getApplication<Application>()
+        val snapshot = items
+        scanning = true
+        scanDone = 0
+        scanJob = viewModelScope.launch {
+            try {
+                val cands = CleanupLogic.candidateGroups(snapshot)
+                scanTotal = cands.sumOf { it.size }
+                val hashes = HashMap<Long, String>()
+                withContext(Dispatchers.IO) {
+                    for (g in cands) for (m in g) {
+                        ensureActive()
+                        ContentHash.sha256(ctx, m.uri)?.let { hashes[m.id] = it }
+                        scanDone++
+                    }
+                }
+                dupGroups = CleanupLogic.groupsFromHashes(cands, hashes)
+                scanned = true
+            } finally {
+                scanning = false
+            }
+        }
+    }
+
+    fun cancelScan() {
+        scanJob?.cancel()
+        scanning = false
     }
 
     // ---------- mover, copiar, limpar metadados ----------
